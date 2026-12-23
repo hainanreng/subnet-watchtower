@@ -28,6 +28,7 @@ LOW_VTRUST = 0.80                   # healthy validators sit at ~0.99+
 CONCENTRATION_SHARE = 0.40          # one neuron taking >40% of emission
 INCENTIVE_DOMINANCE = 0.50          # one miner holding >50% incentive
 DEAD_SLOT_RATIO = 0.90              # >90% of slots earning zero
+COLDKEY_EMISSION_SHARE = 0.50       # one coldkey (operator) >50% of emission
 
 
 def fetch_metagraph(netuid: int) -> dict:
@@ -40,7 +41,8 @@ def fetch_metagraph(netuid: int) -> dict:
 def trim_snapshot(meta: dict, fetched_at: str) -> dict:
     """Keep only the fields the rules use, so snapshots stay small and diffable."""
     keep = ("uid", "stake", "vtrust", "consensus", "dividends", "incentive",
-            "emission", "hotkey", "type", "status", "is_validator", "last_update")
+            "emission", "emission_usd", "daily_rewards_usd", "delegate_take",
+            "coldkey", "hotkey", "type", "status", "is_validator", "last_update")
     return {
         "fetched_at": fetched_at,
         "source": f"{API_BASE}/metagraph/{meta['subnet']['id']}/",
@@ -71,11 +73,14 @@ def scan_snapshot(snap: dict) -> list[dict]:
             if stale > STALE_VALIDATOR_BLOCKS and (n.get("stake") or 0) > 0:
                 hours = stale * BLOCK_SECONDS / 3600
                 sev = "critical" if (n.get("emission") or 0) > 0 else "warning"
+                usd = n.get("daily_rewards_usd")
+                cost = f", still collecting ~${usd:,.0f}/day" if usd and usd >= 1 else ""
                 alerts.append(_alert(
                     "stale_validator", sev, netuid, uid,
-                    f"Validator UID {uid} has not updated weights for {stale:,} blocks (~{hours:,.0f}h)",
+                    f"Validator UID {uid} has not updated weights for {stale:,} blocks (~{hours:,.0f}h){cost}",
                     {"last_update_blocks": stale, "stake": n.get("stake"),
-                     "emission": n.get("emission"), "vtrust": n.get("vtrust")},
+                     "emission": n.get("emission"), "vtrust": n.get("vtrust"),
+                     "daily_rewards_usd": usd},
                     "Check the validator process and its weight-setting loop; "
                     "stakers are paying dividends to a validator that is not scoring miners."))
             vtrust = n.get("vtrust") or 0
@@ -105,6 +110,24 @@ def scan_snapshot(snap: dict) -> list[dict]:
                 "Concentration is not automatically wrong (large validators earn "
                 "dividends), but track whether the share keeps growing."))
 
+    # operator cluster: one coldkey behind many UIDs taking most emission
+    by_coldkey: dict[str, list[dict]] = {}
+    for n in neurons:
+        if n.get("coldkey"):
+            by_coldkey.setdefault(n["coldkey"], []).append(n)
+    for coldkey, group in by_coldkey.items():
+        if len(group) < 3 or total_emission <= 0:
+            continue
+        share = sum(n.get("emission") or 0 for n in group) / total_emission
+        if share > COLDKEY_EMISSION_SHARE:
+            alerts.append(_alert(
+                "coldkey_concentration", "warning", netuid, None,
+                f"One operator (coldkey {coldkey[:8]}…) runs {len(group)} UIDs "
+                f"taking {share:.1%} of subnet emission",
+                {"coldkey": coldkey, "uids": [n.get("uid") for n in group],
+                 "emission_share": round(share, 4)},
+                "Single-operator dominance is a decentralisation risk: check whether "
+                "these UIDs are genuinely independent miners or one Sybil cluster."))
     if neurons:
         dead = sum(1 for n in neurons if not (n.get("emission") or 0))
         ratio = dead / len(neurons)
@@ -256,12 +279,157 @@ grading itself in public.</p>
 <p>Pending: <b>{score['pending']}</b> · Confirmed (still present at recheck):
 <b>{score['confirmed']}</b> · Cleared: <b>{score['cleared']}</b> ·
 Persistence rate: <b>{rate}</b></p>
+<h2>Stake at risk</h2>
+<p><b>{stake_at_risk(alerts)['stake_behind_stale']:,.0f} alpha stake</b> behind
+{stake_at_risk(alerts)['stale_validators']} stale validator(s) that stopped
+updating weights (~${stake_at_risk(alerts)['usd_per_day_to_stale']:,.0f}/day
+still flowing to them).</p>
 <h2>Subnets scanned</h2>{subnet_cards}
 <h2>Alerts ({len(alerts)})</h2>
 <table><tr><th>Severity</th><th>Subnet</th><th>Alert</th><th>What to do</th></tr>{rows}</table>
+<h2>Latest receipts</h2>
+<table><tr><th>Issued</th><th>Status</th><th>Alert</th><th>Receipt hash</th></tr>
+{''.join(f"<tr><td>{esc(r['issued_at'])}</td><td>{esc(r['status'])}</td><td>SN{r['alert']['netuid']} {esc(r['alert']['title'])}</td><td><code>{r['receipt_hash'][:16]}…</code></td></tr>" for r in ledger[-20:][::-1])}
+</table>
 <p>Data: Taoswap free API (api.taoswap.org), no key. Verify the ledger with
 <code>python3 watchtower.py verify</code>.</p>
 </body></html>"""
+
+
+# --- action loop: quantified risk, digest, webhook, anchor, MCP --------------
+
+def stake_at_risk(alerts: list[dict]) -> dict:
+    """USD/day flowing to validators flagged stale — the headline pain number."""
+    stale = [a for a in alerts if a["rule"] == "stale_validator"]
+    return {
+        "stale_validators": len(stale),
+        "critical": sum(1 for a in stale if a["severity"] == "critical"),
+        "stake_behind_stale": round(sum(
+            a["evidence"].get("stake") or 0 for a in stale), 2),
+        "usd_per_day_to_stale": round(sum(
+            a["evidence"].get("daily_rewards_usd") or 0 for a in stale), 2),
+    }
+
+
+def render_digest(alerts: list[dict], ledger: list[dict], generated_at: str) -> str:
+    """Markdown alert digest an operator can paste into Telegram/Discord/X."""
+    risk = stake_at_risk(alerts)
+    score = scoreboard(ledger)
+    lines = [f"# Subnet Watchtower digest — {generated_at}", "",
+             f"**{risk['stake_behind_stale']:,.0f} alpha stake** sits behind "
+             f"{risk['stale_validators']} stale validator(s) "
+             f"({risk['critical']} critical) that stopped updating weights; "
+             f"~${risk['usd_per_day_to_stale']:,.0f}/day still flows to them.",
+             f"Receipt scoreboard: {score['pending']} pending · "
+             f"{score['confirmed']} confirmed · {score['cleared']} cleared.", ""]
+    icon = {"critical": "🔴", "warning": "🟠", "info": "🔵"}
+    for a in alerts:
+        lines.append(f"- {icon[a['severity']]} **SN{a['netuid']}** {a['title']}")
+        lines.append(f"  - Do: {a['remediation']}")
+    lines += ["", "Every alert above is a hash-chained receipt; verify with "
+              "`python3 watchtower.py verify`."]
+    return "\n".join(lines) + "\n"
+
+
+def post_webhook(url: str, alerts: list[dict], ledger: list[dict],
+                 generated_at: str) -> int:
+    """POST the digest as JSON to an operator webhook (Telegram bridge,
+    Discord, Slack, PagerDuty-style). Returns HTTP status."""
+    payload = {"source": "subnet-watchtower", "generated_at": generated_at,
+               "stake_at_risk": stake_at_risk(alerts),
+               "scoreboard": scoreboard(ledger),
+               "alerts": alerts,
+               "digest_markdown": render_digest(alerts, ledger, generated_at)}
+    req = urllib.request.Request(
+        url, data=json.dumps(payload).encode(),
+        headers={"Content-Type": "application/json",
+                 "User-Agent": "subnet-watchtower/0.2"})
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return resp.status
+
+
+def write_anchor(ledger_path: str, anchor_path: str, anchored_at: str) -> dict:
+    """Pin the ledger head hash in a small file meant to be committed to git:
+    the public git history timestamps it, so receipts cannot be backdated
+    past the commit that anchored them."""
+    ledger = load_ledger(ledger_path)
+    ok, msg = verify_ledger(ledger_path)
+    anchor = {"anchored_at": anchored_at, "receipts": len(ledger),
+              "head_hash": ledger[-1]["receipt_hash"] if ledger else "GENESIS",
+              "chain_ok": ok, "chain_message": msg,
+              "scoreboard": scoreboard(ledger)}
+    with open(anchor_path, "w", encoding="utf-8") as fh:
+        json.dump(anchor, fh, indent=2)
+        fh.write("\n")
+    return anchor
+
+
+MCP_TOOLS = [
+    {"name": "watchtower_scoreboard",
+     "description": "Receipt scoreboard: pending/confirmed/cleared + persistence rate",
+     "inputSchema": {"type": "object", "properties": {
+         "ledger": {"type": "string", "default": "data/ledger.jsonl"}}}},
+    {"name": "watchtower_verify",
+     "description": "Verify the alert receipt hash chain has not been edited",
+     "inputSchema": {"type": "object", "properties": {
+         "ledger": {"type": "string", "default": "data/ledger.jsonl"}}}},
+    {"name": "watchtower_scan",
+     "description": "Scan live Bittensor subnets for stale validators, operator "
+                    "concentration and other anomalies; returns alerts + USD/day at risk",
+     "inputSchema": {"type": "object", "properties": {
+         "netuids": {"type": "array", "items": {"type": "integer"},
+                     "default": [1, 8, 64]}}}},
+]
+
+
+def mcp_call(name: str, args: dict) -> dict:
+    ledger = args.get("ledger", "data/ledger.jsonl")
+    if name == "watchtower_scoreboard":
+        return scoreboard(load_ledger(ledger))
+    if name == "watchtower_verify":
+        ok, msg = verify_ledger(ledger)
+        return {"ok": ok, "message": msg}
+    if name == "watchtower_scan":
+        snapshots = [trim_snapshot(fetch_metagraph(n), _now())
+                     for n in args.get("netuids", [1, 8, 64])]
+        alerts = [a for snap in snapshots for a in scan_snapshot(snap)]
+        return {"alerts": alerts, "stake_at_risk": stake_at_risk(alerts)}
+    raise ValueError(f"unknown tool {name}")
+
+
+def serve_mcp(stdin=None, stdout=None) -> None:
+    """Minimal MCP server over stdio (JSON-RPC 2.0), stdlib only, so other
+    agents can query Watchtower instead of scraping a dashboard."""
+    stdin = stdin or sys.stdin
+    stdout = stdout or sys.stdout
+    for line in stdin:
+        line = line.strip()
+        if not line:
+            continue
+        req = json.loads(line)
+        method, rid = req.get("method"), req.get("id")
+        if method == "initialize":
+            result = {"protocolVersion": "2024-11-05",
+                      "capabilities": {"tools": {}},
+                      "serverInfo": {"name": "subnet-watchtower", "version": "0.2"}}
+        elif method == "tools/list":
+            result = {"tools": MCP_TOOLS}
+        elif method == "tools/call":
+            params = req.get("params", {})
+            try:
+                out = mcp_call(params["name"], params.get("arguments", {}))
+                result = {"content": [{"type": "text",
+                                       "text": json.dumps(out, indent=2)}]}
+            except Exception as exc:  # surface as tool error, keep serving
+                result = {"isError": True, "content": [
+                    {"type": "text", "text": f"{type(exc).__name__}: {exc}"}]}
+        elif rid is None:
+            continue  # notification, no reply
+        else:
+            result = {}
+        stdout.write(json.dumps({"jsonrpc": "2.0", "id": rid,
+                                 "result": result}) + "\n")
+        stdout.flush()
 
 
 # --- CLI ----------------------------------------------------------------------
@@ -279,13 +447,27 @@ def main(argv=None) -> int:
     s.add_argument("--ledger", default="data/ledger.jsonl")
     s.add_argument("--out", default="dashboard.html")
     s.add_argument("--save-snapshot", help="also save trimmed snapshots to this JSON file")
+    s.add_argument("--digest", help="also write a Markdown alert digest to this file")
+    s.add_argument("--webhook-env", metavar="ENV_VAR",
+                   help="POST digest JSON to the webhook URL stored in this env var "
+                        "(keeps the URL/secret out of shell history and the repo)")
     g = sub.add_parser("grade", help="re-scan and grade pending receipts")
     g.add_argument("--netuid", type=int, nargs="+", default=[1, 8, 64])
     g.add_argument("--ledger", default="data/ledger.jsonl")
     v = sub.add_parser("verify", help="verify the receipt hash chain")
     v.add_argument("--ledger", default="data/ledger.jsonl")
+    a = sub.add_parser("anchor", help="write data/anchor.json pinning the ledger head")
+    a.add_argument("--ledger", default="data/ledger.jsonl")
+    a.add_argument("--out", default="data/anchor.json")
+    sub.add_parser("mcp", help="serve MCP tools over stdio for other agents")
     args = p.parse_args(argv)
 
+    if args.cmd == "mcp":
+        serve_mcp()
+        return 0
+    if args.cmd == "anchor":
+        print(json.dumps(write_anchor(args.ledger, args.out, _now()), indent=2))
+        return 0
     if args.cmd == "verify":
         ok, msg = verify_ledger(args.ledger)
         print(("OK " if ok else "FAIL ") + msg)
@@ -313,8 +495,21 @@ def main(argv=None) -> int:
     if args.save_snapshot:
         with open(args.save_snapshot, "w", encoding="utf-8") as fh:
             json.dump(snapshots, fh)
+    ledger = load_ledger(args.ledger)
     with open(args.out, "w", encoding="utf-8") as fh:
-        fh.write(render_dashboard(snapshots, alerts, load_ledger(args.ledger)))
+        fh.write(render_dashboard(snapshots, alerts, ledger))
+    if args.digest:
+        with open(args.digest, "w", encoding="utf-8") as fh:
+            fh.write(render_digest(alerts, ledger, _now()))
+        print(f"digest -> {args.digest}")
+    if args.webhook_env:
+        url = os.environ.get(args.webhook_env)
+        if not url:
+            print(f"webhook skipped: env var {args.webhook_env} not set")
+        elif new:
+            print(f"webhook POST -> HTTP {post_webhook(url, alerts, ledger, _now())}")
+        else:
+            print("webhook skipped: no new receipts (nothing new to page about)")
     for a in alerts:
         print(f"[{a['severity']}] SN{a['netuid']} {a['title']}")
     print(f"\n{len(alerts)} alerts, {len(new)} new receipts, dashboard -> {args.out}")

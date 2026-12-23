@@ -1,7 +1,9 @@
 # Subnet Watchtower
 
-**Alert-first Bittensor subnet health monitor where every alert is a
-hash-chained receipt, graded against later chain state — so the tool's own
+**Your stake may be delegated to a validator that stopped scoring miners
+weeks ago. Subnet Watchtower finds them — 136,736 alpha sat behind 15 stale
+validators across 6 subnets on 2026-12-23 — and every alert is a
+hash-chained receipt, graded against later chain state, so the tool's own
 hit rate is public before you trust it with your stake.**
 
 Track: **Track 2 — Tools & Infrastructure** (monitoring & analytics),
@@ -30,6 +32,7 @@ right?* Watchtower answers with evidence instead of claims:
 | `incentive_dominance` | One miner holds >50% of subnet incentive |
 | `emission_concentration` | One UID takes >40% of subnet emission |
 | `dead_slot_ratio` | >90% of slots earn zero emission |
+| `coldkey_concentration` | One operator (coldkey) runs ≥3 UIDs taking >50% of emission |
 
 First live scan (2026-12-23, SN1 Apex / SN8 Vanta / SN64 Chutes) produced
 10 alerts, including a critical: an SN8 validator that had not updated
@@ -57,6 +60,16 @@ python3 watchtower.py grade --netuid 1 8 64
 # verify nobody edited the alert history
 python3 watchtower.py verify
 
+# pin the ledger head hash for git-history timestamping (data/anchor.json)
+python3 watchtower.py anchor
+
+# alert digest + webhook delivery (URL stays in env, never in the repo)
+python3 watchtower.py scan --digest data/digest-latest.md \
+    --webhook-env WATCHTOWER_WEBHOOK_URL
+
+# MCP server over stdio: other agents can query scoreboard/verify/scan
+python3 watchtower.py mcp
+
 # tests (synthetic fixtures, labelled as such)
 python3 -m unittest discover -s tests -v
 ```
@@ -66,9 +79,10 @@ Open `dashboard.html` for the scoreboard + alerts table.
 ## Roadmap (hackathon period)
 
 - [x] v0.1 rules + receipts + grading + dashboard on real data (2026-12-23)
-- [ ] Scheduled scans so receipts accumulate a real grading history
+- [x] v0.2: stake-at-risk headline, coldkey-cluster rule, webhook + digest
+      delivery, MCP server, git-anchored ledger head (2026-12-23)
+- [ ] Scheduled scans so receipts accumulate a real grading history (running)
 - [ ] Weight-vector divergence rule (needs full metagraph weights; SDK fallback)
-- [ ] Webhook / Telegram delivery of critical receipts
 - [ ] Outcome grading v2: did emission actually drop after the alert?
 - [ ] Hosted public scoreboard page
 

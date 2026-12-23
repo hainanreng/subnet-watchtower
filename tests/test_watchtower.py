@@ -82,3 +82,46 @@ class Receipts(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class V02(unittest.TestCase):
+    def test_stale_alert_quantifies_usd_and_risk(self):
+        s = snap([neuron(uid=1, is_validator=True, stake=1000, emission=5,
+                         vtrust=0.99, last_update=200_000,
+                         daily_rewards_usd=1234.5)])
+        alerts = w.scan_snapshot(s)
+        stale = [a for a in alerts if a["rule"] == "stale_validator"][0]
+        self.assertIn("$1,234/day", stale["title"])
+        self.assertEqual(w.stake_at_risk(alerts)["usd_per_day_to_stale"], 1234.5)
+
+    def test_coldkey_concentration_and_delegate_take(self):
+        neurons = [neuron(uid=i, coldkey="5Operator", emission=10) for i in range(3)]
+        rules = {a["rule"] for a in w.scan_snapshot(snap(neurons))}
+        self.assertIn("coldkey_concentration", rules)
+
+    def test_digest_anchor_mcp(self):
+        import io, json as _json
+        s = snap([neuron(uid=1, is_validator=True, stake=1, emission=1,
+                         vtrust=0.99, last_update=99_999, daily_rewards_usd=10)])
+        alerts = w.scan_snapshot(s)
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "ledger.jsonl")
+            w.append_receipts(path, alerts, "2026-12-23T00:00:00Z")
+            digest = w.render_digest(alerts, w.load_ledger(path), "2026-12-23T00:00:00Z")
+            self.assertIn("stale validator", digest)
+            anchor = w.write_anchor(path, os.path.join(d, "anchor.json"),
+                                    "2026-12-23T00:00:00Z")
+            self.assertTrue(anchor["chain_ok"])
+            self.assertEqual(anchor["receipts"], len(alerts))
+            out = io.StringIO()
+            reqs = "\n".join(_json.dumps(r) for r in [
+                {"jsonrpc": "2.0", "id": 1, "method": "initialize"},
+                {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
+                {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+                 "params": {"name": "watchtower_verify",
+                            "arguments": {"ledger": path}}}]) + "\n"
+            w.serve_mcp(io.StringIO(reqs), out)
+            replies = [_json.loads(x) for x in out.getvalue().splitlines()]
+            self.assertEqual(len(replies), 3)
+            self.assertIn("watchtower_scan",
+                          [t["name"] for t in replies[1]["result"]["tools"]])

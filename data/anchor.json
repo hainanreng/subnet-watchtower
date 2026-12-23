@@ -1,0 +1,13 @@
+{
+  "anchored_at": "2026-12-23T12:49:07Z",
+  "receipts": 24,
+  "head_hash": "d1be7be8cfe5354a012883df42a4b17226a96dca8f9945dc8821e048c46e2db0",
+  "chain_ok": true,
+  "chain_message": "24 receipts, chain intact",
+  "scoreboard": {
+    "pending": 24,
+    "confirmed": 0,
+    "cleared": 0,
+    "persistence_rate": null
+  }
+}
