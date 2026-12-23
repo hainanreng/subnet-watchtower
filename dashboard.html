@@ -1,0 +1,22 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">
+<title>Subnet Watchtower</title><style>
+body{font-family:system-ui,sans-serif;background:#0d1117;color:#e6edf3;margin:2rem}
+.card{display:inline-block;background:#161b22;border:1px solid #30363d;border-radius:8px;
+padding:1rem;margin:.25rem} table{border-collapse:collapse;width:100%}
+td,th{border:1px solid #30363d;padding:.5rem;text-align:left;vertical-align:top}
+.critical{color:#f85149;font-weight:700} .warning{color:#d29922;font-weight:700}
+.info{color:#58a6ff} code{color:#7ee787}</style></head><body>
+<h1>Subnet Watchtower</h1>
+<p>Alert-first Bittensor subnet health monitor. Every alert is a hash-chained
+receipt, graded against later chain state — the scoreboard below is the tool
+grading itself in public.</p>
+<h2>Receipt scoreboard</h2>
+<p>Pending: <b>10</b> · Confirmed (still present at recheck):
+<b>0</b> · Cleared: <b>0</b> ·
+Persistence rate: <b>n/a (nothing graded yet)</b></p>
+<h2>Subnets scanned</h2><div class='card'><h3>SN1 Apex</h3><p>256 neurons · fetched 2026-12-23T02:50:20Z</p></div><div class='card'><h3>SN8 Vanta</h3><p>256 neurons · fetched 2026-12-23T02:50:21Z</p></div><div class='card'><h3>SN64 Chutes</h3><p>256 neurons · fetched 2026-12-23T02:50:24Z</p></div>
+<h2>Alerts (10)</h2>
+<table><tr><th>Severity</th><th>Subnet</th><th>Alert</th><th>What to do</th></tr><tr><td class='warning'>warning</td><td>SN1</td><td>Miner UID 248 holds 53.9% of subnet incentive</td><td>Verify this is genuine outperformance, not a scoring exploit or a single-operator Sybil cluster crowding out other miners.</td></tr><tr><td class='warning'>warning</td><td>SN1</td><td>Validator UID 65 has not updated weights for 184,377 blocks (~615h)</td><td>Check the validator process and its weight-setting loop; stakers are paying dividends to a validator that is not scoring miners.</td></tr><tr><td class='warning'>warning</td><td>SN1</td><td>Validator UID 206 has not updated weights for 84,357 blocks (~281h)</td><td>Check the validator process and its weight-setting loop; stakers are paying dividends to a validator that is not scoring miners.</td></tr><tr><td class='info'>info</td><td>SN1</td><td>245/256 slots (96%) earn zero emission</td><td>Mostly informational: a long zero-emission tail is common, but a rising ratio signals miners giving up or registration squatting.</td></tr><tr><td class='info'>info</td><td>SN1</td><td>UID 252 takes 52.9% of subnet emission</td><td>Concentration is not automatically wrong (large validators earn dividends), but track whether the share keeps growing.</td></tr><tr><td class='critical'>critical</td><td>SN8</td><td>Validator UID 148 has not updated weights for 15,305 blocks (~51h)</td><td>Check the validator process and its weight-setting loop; stakers are paying dividends to a validator that is not scoring miners.</td></tr><tr><td class='warning'>warning</td><td>SN8</td><td>Miner UID 117 holds 95.3% of subnet incentive</td><td>Verify this is genuine outperformance, not a scoring exploit or a single-operator Sybil cluster crowding out other miners.</td></tr><tr><td class='warning'>warning</td><td>SN8</td><td>Validator UID 229 has not updated weights for 7,296,467 blocks (~24,322h)</td><td>Check the validator process and its weight-setting loop; stakers are paying dividends to a validator that is not scoring miners.</td></tr><tr><td class='info'>info</td><td>SN8</td><td>UID 117 takes 47.6% of subnet emission</td><td>Concentration is not automatically wrong (large validators earn dividends), but track whether the share keeps growing.</td></tr><tr><td class='warning'>warning</td><td>SN64</td><td>Validator UID 76 has not updated weights for 551,906 blocks (~1,840h)</td><td>Check the validator process and its weight-setting loop; stakers are paying dividends to a validator that is not scoring miners.</td></tr></table>
+<p>Data: Taoswap free API (api.taoswap.org), no key. Verify the ledger with
+<code>python3 watchtower.py verify</code>.</p>
+</body></html>
