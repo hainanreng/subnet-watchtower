@@ -1,13 +1,13 @@
 {
-  "anchored_at": "2026-12-23T12:49:07Z",
-  "receipts": 24,
-  "head_hash": "d1be7be8cfe5354a012883df42a4b17226a96dca8f9945dc8821e048c46e2db0",
+  "anchored_at": "2026-12-25T03:35:02Z",
+  "receipts": 33,
+  "head_hash": "bef471c72d511cca6f1090f758eee3a9bedea42d1d95145b2eeb13c2983bd5af",
   "chain_ok": true,
-  "chain_message": "24 receipts, chain intact",
+  "chain_message": "33 receipts, chain intact",
   "scoreboard": {
-    "pending": 24,
-    "confirmed": 0,
-    "cleared": 0,
-    "persistence_rate": null
+    "pending": 23,
+    "confirmed": 9,
+    "cleared": 1,
+    "persistence_rate": 0.9
   }
 }
